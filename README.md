@@ -16,33 +16,26 @@ Orion AI Assistant is a unified, cross-platform ecosystem designed to orchestrat
 
 ## ⚙️ Getting Started
 
-### Prerequisites
-- **Git**
-- **Python 3.10+** (For Local Mode)
-- **Docker & Docker Compose** (For Docker Mode)
+### Install (Windows)
+Paste this into **cmd** or **PowerShell** (the same line works in both):
 
-### Installation
+```powershell
+powershell -c "iex(irm raw.github.com/orion-ai-assistant/orion-ai-assistant/main/get-orion.ps1)"
+```
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/orion-ai-assistant/orion-ai-assistant.git
-   cd orion-ai-assistant
-   ```
+It downloads the signed installer package from this project's GitHub release feed, verifies it and opens the
+**Orion kurulumu** window: pick the folder and the type (Orion center, or only the window that connects to another
+PC's Orion), press **Kur**. Orion opens when it is done; updates arrive on their own. Already installed? The same
+command adds whatever is missing and leaves the rest untouched. macOS / Linux: coming soon.
 
-2. **Launch the Installer:**
-   You can start the visual web installer for your preferred environment:
-   
-   *For Local (Native) Installation:*
-   ```bash
-   python manager.py installer local
-   ```
-   
-   *For Docker Installation:*
-   ```bash
-   python manager.py installer docker
-   ```
-   
-   *The installer will automatically open in your default web browser.*
+### Development (from source)
+Prerequisites: **Git**, **Python 3.10+** (local mode), **Docker & Docker Compose** (Docker mode).
+
+```bash
+git clone https://github.com/orion-ai-assistant/orion-ai-assistant.git
+cd orion-ai-assistant
+python manager.py installer local     # or: python manager.py installer docker
+```
 
 ### CLI Commands
 Orion provides a unified CLI tool (`manager.py`) to manage your environment:
