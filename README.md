@@ -1,5 +1,7 @@
 # Orion AI Assistant
 
+👉 **[Website (Installation)](https://orion-ai-assistant.github.io/orion-ai-assistant/)**
+
 Orion AI Assistant is a unified, cross-platform ecosystem designed to orchestrate local and cloud-based AI models seamlessly. It provides an intuitive installer and a modular architecture to handle LLMs, Embeddings, TTS (Text-To-Speech), and Vision models through a single, easy-to-use interface.
 
 ## 🚀 Features
