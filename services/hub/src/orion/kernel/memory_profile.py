@@ -446,6 +446,7 @@ async def for_chat(user_id: str, settings) -> dict | None:
     if not block["prompt"] and not near["prompt"]:
         return None
     # The instruction wrapper is internal: only the model gets it, the page and its API show the lines.
+    profile_prompt, profile_tokens = block["prompt"], block["tokens"]
     block = {**block, "text": "\n\n".join(t for t in (block["prompt"], near["prompt"]) if t),
              "tokens": block["tokens"] + near["tokens"]}
     logger.info("Memory profile: user=%s tokens=%d facts=%s pinned=%d", user_id, block["tokens"],

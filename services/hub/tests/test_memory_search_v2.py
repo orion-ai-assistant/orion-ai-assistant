@@ -429,42 +429,26 @@ class PageSearchRouteTests(V2Case):
 
 
 class ProfileTests(V2Case):
-    async def test_the_block_is_the_users_own_facts_newest_first_inside_the_limits_with_whole_facts(self):
+    """The profile as the search/memory stack sees it: which facts reach it, what a chat is sent, the routes. The list itself
+    (pins, compaction, removal, the one limit) is in test_memory_profile_text."""
+
+    async def test_the_block_is_the_users_own_facts_newest_first_inside_the_one_limit(self):
         await self.fact('Ben', 'diğer', 'Kahve içmeyi sever.')
-        await self.fact('Ben', 'tercih', 'Çayı şekersiz içer.')
         await self.fact('Ayşe', 'ilişki', 'Ayşe annesidir.', relation='anne')  # A close person's fact: not in by itself.
-        await self.fact('Ben', 'iş', 'Yazılım mühendisi olarak çalışır.')
         await self.fact('Ben', 'kimlik', 'Adı Kürşat.')
         block = await mp.build('alice', self.v2)
-        self.assertEqual([i['text'] for i in block['lines']],
-                         ['Adı Kürşat.', 'Yazılım mühendisi olarak çalışır.', 'Çayı şekersiz içer.', 'Kahve içmeyi sever.'])
+        self.assertEqual([i['text'] for i in block['lines']], ['Adı Kürşat.', 'Kahve içmeyi sever.'])
         self.assertTrue(block['prompt'].startswith(mp.HEADER))
+        self.assertEqual(mp.TOKEN_LIMIT, 900)
         self.assertLessEqual(block['tokens'], mp.TOKEN_LIMIT)
-        self.assertEqual((mp.SOFT_LIMIT, mp.TOKEN_LIMIT), (600, 800))
-        with patch.object(mp, '_compact_later') as later:  # Past the hard limit the model is asked to compact (not here).
+        with patch.object(mp, '_compact_later') as later:  # Past the one limit the compaction starts (not here).
             for k in range(40):
                 await self.fact('Ben', 'diğer', f'Uzun sırada gelen bir bilgi, numara {k}, tamamen yazılmış cümle. ' + 'x' * 60)
             block = await mp.build('alice', self.v2)
         later.assert_called_once()
         self.assertTrue(block['needs_compaction'])
-        self.assertLessEqual(block['tokens'], mp.SOFT_LIMIT)  # Until the compaction is ready the soft limit holds.
+        self.assertLessEqual(block['tokens'], mp.TOKEN_LIMIT)  # What does not fit is left out, never cut.
         self.assertGreater(block['left_out'], 0)
-        for line in block['text'].split('\n')[1:]:
-            self.assertTrue(line.startswith('- ') and line.endswith(('.', 'x')))
-        # With the model's compacted lines the non-pinned part is those lines.
-        done = mp.compose([], [{'id': 1, 'statement': 'Uzun bir bilgi. ' * 400, 'category': 'diğer'}], mp.TOKEN_LIMIT,
-                          mp.SOFT_LIMIT, ['Kısa özet.'])
-        self.assertEqual([i['text'] for i in done['lines']], ['Kısa özet.'])
-        self.assertFalse(done['needs_compaction'])
-
-    async def test_a_fact_that_does_not_fit_is_left_out_whole_and_a_shorter_one_after_it_still_goes_in(self):
-        for letter in 'ABCDE':
-            await self.fact('Ben', 'kimlik', letter * 480)  # About 160 tokens each: together they pass the hard limit.
-        await self.fact('Ben', 'tercih', 'Kısa.')
-        with patch.object(mp, '_compact_later'):
-            block = await mp.build('alice', self.v2)
-        self.assertEqual([i['text'] for i in block['lines']], ['Kısa.', 'E' * 480, 'D' * 480, 'C' * 480])  # Newest first.
-        self.assertEqual(block['left_out'], 2)  # B and A were left out whole.
 
     async def test_never_in_the_block_locked_past_trashed_or_another_users(self):
         locked = await self.fact('Ben', 'sağlık', 'Diyabet hastası.')
@@ -481,68 +465,40 @@ class ProfileTests(V2Case):
         self.assertIn("İstanbul'da yaşar.", text)
         self.assertIn('Çayı sever.', text)
         self.assertNotIn(locked, block['fact_ids'])
-        removed = await me.remove_fact('alice', self.v2, gone)  # To the trash: gone from the very next build.
+        await me.remove_fact('alice', self.v2, gone)  # To the trash: gone from the very next build.
         self.assertNotIn('Çayı sever.', (await mp.build('alice', self.v2))['text'])
-        await memory_trash.restore('alice', [removed['trash_id']])
-        self.assertIn('Çayı sever.', (await mp.build('alice', self.v2))['text'])
         bob = await mp.build('bob', self.v2)
         self.assertEqual([i['text'] for i in bob['lines']], ['Adı Bob.'])
 
-    async def test_the_text_stays_the_same_until_a_fact_changes_and_the_built_block_is_stored_only_then(self):
+    async def test_the_text_stays_the_same_until_a_fact_changes_and_the_list_is_stored(self):
         await self.fact('Ben', 'kimlik', 'Adı Kürşat.')
         first = (await mp.for_chat('alice', self.v2))['text']
-        built = await sql("select built_at from orion_mem_profile where user_id = 'alice'")
         again = (await mp.for_chat('alice', self.v2))['text']
         self.assertEqual(first, again)  # Byte for byte: the model's prompt cache stays valid.
-        self.assertEqual(built, await sql("select built_at from orion_mem_profile where user_id = 'alice'"))  # No rewrite.
         await self.fact('Ben', 'yer', "İstanbul'da yaşar.")
         changed = (await mp.for_chat('alice', self.v2))['text']
         self.assertNotEqual(first, changed)
         self.assertIn("İstanbul'da yaşar.", changed)
-        stored = json.loads(await sql("select generated from orion_mem_profile where user_id = 'alice'"))
+        stored = json.loads(await sql("select lines from orion_mem_profile where user_id = 'alice'"))
         self.assertEqual([g['text'] for g in stored], ["İstanbul'da yaşar.", 'Adı Kürşat.'])  # Newest first.
 
-    async def test_pinned_lines_always_go_in_first_and_survive_a_rebuild(self):
+    async def test_pin_fact_pins_its_line_and_unpin_keeps_it(self):
         fact = await self.fact('Ben', 'diğer', 'Kahve içmeyi sever.')
         await self.fact('Ben', 'kimlik', 'Adı Kürşat.')
-        got = await mp.set_pinned('alice', self.v2, [{'text': 'Bana "sen" diye hitap et.'}])
-        self.assertEqual(got['pinned'][0]['state'], 'ok')
-        lines = [i['text'] for i in (await mp.build('alice', self.v2))['lines']]
-        self.assertEqual(lines, ['Bana "sen" diye hitap et.', 'Adı Kürşat.', 'Kahve içmeyi sever.'])
-        await self.fact('Ben', 'iş', 'Mühendis.')  # A rebuild does not drop the pin.
-        self.assertEqual((await mp.build('alice', self.v2))['lines'][0]['text'], 'Bana "sen" diye hitap et.')
-        pinned = await mp.pin_fact('alice', self.v2, fact, text='Kahveyi çok sever, sabah içer.')
-        self.assertEqual([p['fact_id'] for p in pinned['pinned']], [None, fact])
-        lines = [i['text'] for i in (await mp.build('alice', self.v2))['lines']]
-        self.assertIn('Kahveyi çok sever, sabah içer.', lines)
-        self.assertNotIn('Kahve içmeyi sever.', lines)  # The fact is not repeated beside its own pinned wording.
-        await mp.unpin_fact('alice', self.v2, fact)
-        self.assertIn('Kahve içmeyi sever.', [i['text'] for i in (await mp.build('alice', self.v2))['lines']])
+        got = await mp.pin_fact('alice', self.v2, fact, text='Kahveyi çok sever, sabah içer.')
+        self.assertEqual([(l['text'], l['pinned']) for l in got['lines']],
+                         [('Kahveyi çok sever, sabah içer.', True), ('Adı Kürşat.', False)])  # Pinned first, own wording.
+        await self.fact('Ben', 'iş', 'Mühendis.')  # A new fact does not move or drop the pin.
+        self.assertEqual((await mp.build('alice', self.v2))['lines'][0]['text'], 'Kahveyi çok sever, sabah içer.')
+        got = await mp.unpin_fact('alice', self.v2, fact)
+        self.assertIn('Kahveyi çok sever, sabah içer.', [l['text'] for l in got['lines']])
+        self.assertFalse(any(l['pinned'] for l in got['lines']))
 
-    async def test_pinned_alone_past_the_limit_overflows_and_empties_the_generated_part(self):
-        await self.fact('Ben', 'kimlik', 'Adı Kürşat.')
-        items = [{'text': f'Satır {k} ' + 'x' * 280} for k in range(10)]
-        got = await mp.set_pinned('alice', self.v2, items)
-        self.assertTrue(got['overflow'])
-        self.assertEqual(got['generated'], [])
-        block = await mp.build('alice', self.v2)
-        self.assertEqual(len(block['lines']), 10)  # Every pinned line is still in.
-        self.assertGreater(block['tokens'], mp.TOKEN_LIMIT)
-        await mp.set_pinned('alice', self.v2, items[:1])
-        self.assertFalse((await mp.get('alice', self.v2))['overflow'])
-
-    async def test_a_pinned_line_of_a_replaced_or_removed_fact_is_not_sent_and_says_why(self):
-        old = await self.fact('Ben', 'yer', "Ankara'da yaşar.")
-        gone = await self.fact('Ben', 'tercih', 'Çayı sever.')
-        await mp.set_pinned('alice', self.v2, [{'text': "Ankara'da yaşar.", 'fact_id': old},
-                                               {'text': 'Çayı sever.', 'fact_id': gone}])
-        await me.supersede('alice', self.v2, old, "İstanbul'da yaşar.", origin='user', source={'by_user': True})
-        await me.remove_fact('alice', self.v2, gone)
-        got = await mp.get('alice', self.v2)
-        self.assertEqual([p['state'] for p in got['pinned']], ['replaced', 'gone'])
-        self.assertNotIn('Ankara', got['text'])
-        self.assertNotIn('Çayı', got['text'])
-        self.assertIn("İstanbul'da yaşar.", got['text'])  # The new version comes in by itself.
+    async def test_a_close_persons_fact_gets_its_line_when_pinned(self):
+        fact = await self.fact('Ayşe', 'ilişki', 'Ayşe annesidir.', relation='anne')
+        self.assertEqual((await mp.build('alice', self.v2))['lines'], [])
+        got = await mp.pin_fact('alice', self.v2, fact)
+        self.assertEqual([(l['text'], l['pinned'], l['fact_ids']) for l in got['lines']], [('Ayşe annesidir.', True, [fact])])
 
     async def test_what_cannot_be_pinned(self):
         secret = await self.fact('Ben', 'sağlık', 'Diyabet hastası.')
@@ -553,15 +509,9 @@ class ProfileTests(V2Case):
             await mp.pin_fact('alice', self.v2, bobs)  # Another user's fact: not found.
         with self.assertRaises(ValueError):
             await mp.pin_fact('alice', self.v2, secret)
-        with self.assertRaises(LookupError):
-            await mp.set_pinned('alice', self.v2, [{'text': 'x', 'fact_id': bobs}])
         with self.assertRaises(ValueError):
-            await mp.set_pinned('alice', self.v2, [{'text': 'x', 'fact_id': old}])  # Replaced: pin the new one.
-        with self.assertRaises(ValueError):
-            await mp.set_pinned('alice', self.v2, [{'text': 'y' * (mp.MAX_PINNED_CHARS + 1)}])
-        with self.assertRaises(ValueError):
-            await mp.set_pinned('alice', self.v2, [{'text': f't{k}'} for k in range(mp.MAX_PINNED + 1)])
-        self.assertEqual((await mp.get('bob', self.v2))['pinned'], [])
+            await mp.pin_fact('alice', self.v2, old)  # Replaced: pin the new one.
+        self.assertEqual((await mp.get('bob', self.v2))['lines'][0]['text'], 'Adı Bob.')
         with self.assertRaises(ValueError):
             await mp.get('alice', self.off)
 
@@ -589,7 +539,7 @@ class ProfileTests(V2Case):
         self.assertIn('tokens=', logged.output[0])
         self.assertNotIn('Kürşat', logged.output[0])
 
-    async def test_the_routes_serve_the_block_and_the_pins(self):
+    async def test_the_routes_serve_the_list_and_the_pins(self):
         fact = await self.fact('Ben', 'kimlik', 'Adı Kürşat.')
         guard = patch.object(routes, 'get_runtime_settings', AsyncMock(side_effect=lambda r, u=None: self.current))
         guard.start()
@@ -597,21 +547,14 @@ class ProfileTests(V2Case):
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None)))
         got = await routes.memory_profile_get(request, current_user='alice')
         self.assertEqual(got['limit'], mp.TOKEN_LIMIT)
-        self.assertEqual([g['fact_id'] for g in got['generated']], [fact])
+        self.assertEqual([l['fact_ids'] for l in got['lines']], [[fact]])
         got = await routes.memory_profile_pin(routes.ProfilePin(fact_id=fact, text='Adım Kürşat.'), request,
                                               current_user='alice')
-        self.assertEqual(got['pinned'][0]['text'], 'Adım Kürşat.')
-        got = await routes.memory_profile_set_pinned(routes.ProfilePinned(items=[routes.ProfileLine(text='Merhaba')]),
-                                                     request, current_user='alice')
-        self.assertEqual([p['text'] for p in got['pinned']], ['Merhaba'])
+        self.assertEqual([(l['text'], l['pinned']) for l in got['lines']], [('Adım Kürşat.', True)])
         from fastapi import HTTPException
         with self.assertRaises(HTTPException) as caught:
             await routes.memory_profile_pin(routes.ProfilePin(fact_id=fact + 999), request, current_user='alice')
         self.assertEqual(caught.exception.status_code, 404)
-        with self.assertRaises(HTTPException) as caught:
-            await routes.memory_profile_set_pinned(routes.ProfilePinned(items=[routes.ProfileLine(text='x' * 400)]),
-                                                   request, current_user='alice')
-        self.assertEqual(caught.exception.status_code, 400)
         await routes.memory_profile_unpin(fact, request, current_user='alice')
         self.current = self.off
         with self.assertRaises(HTTPException) as caught:
