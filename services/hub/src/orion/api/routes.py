@@ -575,9 +575,9 @@ class ProfilePin(BaseModel):
 
 @router.get("/api/v1/memory/profile")
 async def memory_profile_get(request: Request, current_user: str = Depends(get_current_user)):
-    """The profile as the next "Asistanla konuş" request would carry it ({text, tokens, limit (the hard `memory_profile_tokens`
-    budget), soft_limit, overflow, left_out}) and THE list of its lines: `lines` [{id, text, pinned, fact_ids, added_at, edited,
-    in_prompt}], pinned first. `soon` is the Gündem block (items, tokens, limit, soft_limit). `text` is the lines only."""
+    """The profile as the next "Asistanla konuş" request would carry it ({text, tokens, limit (`memory_profile_tokens`
+    budget), overflow, left_out}) and THE list of its lines: `lines` [{id, text, pinned, fact_ids, added_at, edited,
+    in_prompt}], pinned first. `soon` is the Gündem block (items, tokens, limit). `text` is the lines only."""
     from orion.kernel import memory_profile
     return await _ben(request, current_user, lambda settings: memory_profile.get(current_user, settings))
 

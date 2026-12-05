@@ -152,12 +152,12 @@ async def load_history(
 
 
 def _breakdown(messages: list, system_prompt: str, profile: dict | None, conversation, usage: dict) -> dict | None:
-    """The turn's token breakdown {system, profile, tools, messages, tool_results}: what the LAST request carried, estimated with the
+    """The turn's token breakdown {system, profile, soon, tools, messages, memory_results, tool_results}: what the LAST request carried, estimated with the
     Hub's estimator and scaled to the real prompt tokens (memory_compact.scale_breakdown). Computed once, here; never raises."""
     try:
         from orion.kernel import memory_compact
-        parts = memory_compact.request_parts(messages, system_prompt, (profile or {}).get("text") or "",
-                                             getattr(conversation, "tools_tokens", 0))
+        parts = memory_compact.request_parts(messages, system_prompt, (profile or {}).get("profile_text") or "",
+                                             getattr(conversation, "tools_tokens", 0), (profile or {}).get("soon_text") or "")
         return memory_compact.scale_breakdown(parts, int(usage.get("prompt_tokens") or 0))
     except Exception:
         logging.warning("Could not work out the token breakdown of a turn", exc_info=True)

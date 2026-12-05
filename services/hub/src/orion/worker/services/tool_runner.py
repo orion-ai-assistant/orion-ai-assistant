@@ -164,7 +164,14 @@ class ToolConversation:
                         # A multi-request turn is timed by the worker, not the last request.
                         if kind != "metrics" or self.rounds == 0:
                             yield kind, value
-            if await stop_checker() or not calls:
+            if await stop_checker():
+                return
+            if not calls:
+                if not round_content.strip():
+                    # No text and no tool call: a provider that cut the reply short (Gemini's malformed function call
+                    # arrives like this) must not look like a finished, silent turn.
+                    raise RuntimeError("Model boş yanıt verdi: ne metin ne araç çağrısı geldi. "
+                                       "Sağlayıcı yanıtı yarıda kesmiş olabilir; tekrar deneyin.")
                 return
             self.rounds += 1
             max_rounds = getattr(settings, "max_tool_rounds", 32)

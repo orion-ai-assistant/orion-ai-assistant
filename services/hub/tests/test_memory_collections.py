@@ -192,7 +192,8 @@ class CollectionTests(PostgresMemoryCase):
                 memory_tools.MemorySearchInput.model_validate({'in': ['nowhere']}), context)
             self.assertIn('Unknown collection', wrong['error'])
         schema = memory_tools.MemorySearchInput.model_json_schema()
-        self.assertIn('in', schema['properties'])
+        self.assertIn('collections', schema['properties'])  # Not `in`: a Python keyword Gemini mis-parses.
+        self.assertNotIn('in', schema['properties'])
         self.assertNotIn('in_', schema['properties'])
 
 

@@ -6,17 +6,16 @@ on by default); with either off nothing here runs.
 Two blocks, both in the system prompt:
 A. "Profil" (about the user): ONE stored ordered list of lines per user (`orion_mem_profile.lines`: id, text, pinned, fact_ids,
    added_at, edited). The background writer's new fact about the user appends ONE line (newest on top among the non-pinned);
-   the list is never rebuilt from raw facts. Compaction (the background model, automatic past the soft limit or by hand) rewrites
+   the list is never rebuilt from raw facts. Compaction (the background model, automatic past the limit or by hand) rewrites
    only the non-pinned lines into fewer ones; pinned lines are untouched. Pin/unpin only flips `pinned` (the line stays); edit
    changes the text; x removes the line (the facts stay in memory and, being in `seen`, never come back by themselves). A fact
    removed from memory leaves its lines; a line left with no fact that the user never edited is removed. Once, the list is made
-   from the old state (pinned lines + the compacted list, else the facts). Limits (tokens, header included; settings): SOFT
-   `memory_profile_soft_tokens` (600: compaction starts past it), HARD `memory_profile_tokens` (800: nothing past it is sent),
-   compaction target `memory_profile_compact_tokens` (400).
+   from the old state (pinned lines + the compacted list, else the facts). ONE limit (tokens, the whole block as sent, header
+   included; setting `memory_profile_tokens`, 900): past it the background model compacts the non-pinned lines to about half
+   of their size by itself (until it is ready only what fits is sent).
 B. "Yakında / güncel" (Gündem; automatic): yearly dates and events in the next `memory_soon_days` (14) days and the events of the
-   last `memory_recent_days` (7) days; the same limit logic with its own settings (soft `memory_soon_soft_tokens` 400, hard
-   `memory_soon_tokens` 600, trim target `memory_soon_compact_tokens` 300): past the soft limit what is furthest from today is
-   trimmed (no model).
+   last `memory_recent_days` (7) days; ONE limit (`memory_soon_tokens`, 900): past it what is furthest from today is dropped
+   (no model).
 Never in them: a past version, a removed fact (the trash), a locked (sensitive) fact (health, religion, politics, money ... have no
 vector row and cannot be pinned either), a fact of a removed or merged entity.
 
@@ -39,10 +38,8 @@ from orion.kernel import memory, memory_entities as me
 
 logger = logging.getLogger(__name__)
 
-TOKEN_LIMIT = 800  # The default HARD limit; the user's setting `memory_profile_tokens` (at least MIN_TOKENS) replaces it.
-SOFT_LIMIT = 600
-COMPACT_TO = 400
-SOON_TOKENS, SOON_SOFT, SOON_COMPACT, SOON_DAYS, RECENT_DAYS = 600, 400, 300, 14, 7  # Gündem: hard, soft, trim-to (tokens)
+TOKEN_LIMIT = 900  # The ONE limit; the user's setting `memory_profile_tokens` (at least MIN_TOKENS) replaces it.
+SOON_TOKENS, SOON_DAYS, RECENT_DAYS = 900, 14, 7  # Gündem: the limit (tokens), days ahead, days back
 SOON_HEADER = "Coming up and recent (automatic; what is near in time, use it quietly):"
 MIN_TOKENS = 200
 MAX_PINNED = 30
@@ -61,13 +58,6 @@ def budget(settings) -> int:
         return max(MIN_TOKENS, int(getattr(settings, "memory_profile_tokens", TOKEN_LIMIT)))
     except (TypeError, ValueError):
         return TOKEN_LIMIT
-
-
-def soft_budget(settings) -> int:
-    try:
-        return int(getattr(settings, "memory_profile_soft_tokens", SOFT_LIMIT))
-    except (TypeError, ValueError):
-        return SOFT_LIMIT
 
 
 def enabled(settings) -> bool:
@@ -258,31 +248,32 @@ def _ordered(lines: list[dict]) -> list[dict]:
     return [l for l in lines if l["pinned"]] + [l for l in lines if not l["pinned"]]
 
 
-def compose(lines: list[dict], limit: int = TOKEN_LIMIT, soft: int = SOFT_LIMIT) -> dict:
+def compose(lines: list[dict], limit: int = TOKEN_LIMIT) -> dict:
     """The "Profil" block from the stored list: {"text" (the lines only, for the page), "prompt" (with the instruction wrapper),
-    "tokens", "fact_ids", "lines" (every line, pinned first, each with `in_prompt`), "overflow" (the pinned ones alone pass the
-    limit), "left_out" (lines that do not fit), "over_soft", "needs_compaction" (everything is past the soft limit)."""
-    header = memory.estimate_tokens(HEADER)
+    "tokens" (the estimate of exactly that prompt: the number the page and the context breakdown both show), "fact_ids", "lines"
+    (every line, pinned first, each with `in_prompt`), "overflow" (the pinned ones alone pass the limit), "left_out" (lines that do
+    not fit), "needs_compaction" (all the lines together pass the limit and some are not pinned)."""
     ordered = _ordered(lines)
-    cost_of = lambda l: memory.estimate_tokens(_line(l["text"]))
-    used = header + sum(cost_of(l) for l in ordered if l["pinned"])
-    total = header + sum(cost_of(l) for l in ordered)
-    overflow = any(l["pinned"] for l in ordered) and used > limit
+    head = memory.token_load(HEADER)
+    load_of = lambda l: memory.token_load("\n" + _line(l["text"]))  # Additive: the prompt joins the lines with "\n".
+    used = head + sum(load_of(l) for l in ordered if l["pinned"])
+    total = head + sum(load_of(l) for l in ordered)
+    overflow = any(l["pinned"] for l in ordered) and memory.tokens_of_load(used) > limit
     out, sent, left_out = [], [], 0
     for l in ordered:
-        fits = l["pinned"] or (not overflow and used + cost_of(l) <= limit)
+        fits = l["pinned"] or (not overflow and memory.tokens_of_load(used + load_of(l)) <= limit)
         if fits and not l["pinned"]:
-            used += cost_of(l)
+            used += load_of(l)
         out.append({**l, "in_prompt": fits})
         if fits:
             sent.append(l)
         else:
             left_out += 1
     prompt = "\n".join([HEADER, *(_line(l["text"]) for l in sent)]) if sent else ""
-    return {"text": "\n".join(_line(l["text"]) for l in sent), "prompt": prompt, "tokens": used if sent else 0,
-            "fact_ids": [i for l in sent for i in l["fact_ids"]], "lines": out, "overflow": overflow, "left_out": left_out,
-            "over_soft": bool(sent) and used > soft,
-            "needs_compaction": total > soft and any(not l["pinned"] for l in ordered)}
+    return {"text": "\n".join(_line(l["text"]) for l in sent), "prompt": prompt,
+            "tokens": memory.estimate_tokens(prompt), "fact_ids": [i for l in sent for i in l["fact_ids"]], "lines": out,
+            "overflow": overflow, "left_out": left_out,
+            "needs_compaction": memory.tokens_of_load(total) > limit and any(not l["pinned"] for l in ordered)}
 
 
 _compacting: set[str] = set()
@@ -308,13 +299,14 @@ async def compact_profile(user_id: str, settings) -> dict:
     are untouched; the facts of lines it drops stay in `seen`, so they never come back by themselves). ValueError: nothing to do."""
     require(settings)
     from orion.kernel import memory_extract as mx
-    target = int(getattr(settings, "memory_profile_compact_tokens", COMPACT_TO))
     async with me._db() as conn:
         async with conn.transaction():
             lines, _ = await _sync(conn, user_id)
     rest = [l for l in lines if not l["pinned"]]
     if not rest:
         raise ValueError("Kısaltılacak bilgi yok.")
+    # About half of what the non-pinned lines weigh now.
+    target = max(20, sum(memory.estimate_tokens(_line(l["text"]) + "\n") for l in rest) // 2)
     request = [{"role": "system", "content": COMPACT_SYSTEM},
                {"role": "user", "content": json.dumps({"target_tokens": target, "lines_newest_first": [
                    {"n": n, "text": l["text"]} for n, l in enumerate(rest)]}, ensure_ascii=False)}]
@@ -377,18 +369,16 @@ def _compact_later(user_id: str, settings) -> None:
 
 async def soon(user_id: str, settings) -> dict:
     """The "Yakında / güncel" block ("Gündem"): yearly dates and events in the next `memory_soon_days`, events of the last
-    `memory_recent_days`. Limits like the profile's (tokens, header included): everything goes in up to the SOFT limit
-    `memory_soon_soft_tokens`; past it the list is trimmed to `memory_soon_compact_tokens` by dropping what is furthest from
-    today (no model needed); never past the HARD limit `memory_soon_tokens`.
-    {"text", "tokens", "lines", "items": [{"text", "kind": "fact" | "event", "id"}], "limit", "soft_limit", "trimmed"}."""
+    `memory_recent_days`. ONE limit (tokens, the block as sent): everything goes in up to
+    `memory_soon_tokens`; past it the list is trimmed to fit by dropping what is furthest from today (no model needed).
+    {"text", "tokens" (the estimate of exactly the prompt), "lines", "items": [{"text", "kind": "fact" | "event", "id"}], "limit",
+    "trimmed"}."""
     from orion.kernel import memory_events as ev
-    hard = int(getattr(settings, "memory_soon_tokens", SOON_TOKENS))
-    soft = min(int(getattr(settings, "memory_soon_soft_tokens", SOON_SOFT)), hard)
-    target = min(int(getattr(settings, "memory_soon_compact_tokens", SOON_COMPACT)), soft)
+    limit = int(getattr(settings, "memory_soon_tokens", SOON_TOKENS))
     ahead = int(getattr(settings, "memory_soon_days", SOON_DAYS))
     back = int(getattr(settings, "memory_recent_days", RECENT_DAYS))
-    empty = {"text": "", "prompt": "", "tokens": 0, "lines": [], "items": [], "limit": hard, "soft_limit": soft, "trimmed": 0}
-    if hard <= 0:
+    empty = {"text": "", "prompt": "", "tokens": 0, "lines": [], "items": [], "limit": limit, "trimmed": 0}
+    if limit <= 0:
         return empty
     today = ev.today_of()
     items = [(u["next"], f"{short_date(date.fromisoformat(u['next']), None, 'day', year=False)} "
@@ -402,35 +392,35 @@ async def soon(user_id: str, settings) -> dict:
         end = date.fromisoformat(e["end"][:10]) if e.get("end") else None
         items.append((e["date"], f"{short_date(on, end, e.get('precision') or 'day')}: {e['title']}", "event", e["id"]))
     items.sort(key=lambda x: x[0])
-    header = memory.estimate_tokens(SOON_HEADER)
-    costs = [memory.estimate_tokens(_line(t)) for _, t, _, _ in items]
+    head = memory.token_load(SOON_HEADER)
+    loads = [memory.token_load("\n" + _line(t)) for _, t, _, _ in items]
     trimmed = 0
-    if items and header + sum(costs) > soft:
-        # Trim: the nearest to today stay, up to the compact target.
+    if items and memory.tokens_of_load(head + sum(loads)) > limit:
+        # Trim: the nearest to today stay, as many as fit.
         near = sorted(range(len(items)), key=lambda n: abs((date.fromisoformat(items[n][0][:10]) - today).days))
-        keep, used = set(), header
+        keep, used = set(), head
         for n in near:
-            if used + costs[n] <= target:
+            if memory.tokens_of_load(used + loads[n]) <= limit:
                 keep.add(n)
-                used += costs[n]
+                used += loads[n]
         trimmed = len(items) - len(keep)
         items = [x for n, x in enumerate(items) if n in keep]
-    used = header + sum(memory.estimate_tokens(_line(t)) for _, t, _, _ in items)
     if not items:
         return {**empty, "trimmed": trimmed}
     lines = [t for _, t, _, _ in items]
+    prompt = "\n".join([SOON_HEADER, *(_line(t) for t in lines)])
     kept = [{"text": t, "kind": kind, "id": item_id} for _, t, kind, item_id in items]  # Removed by kind (fact / event) and id.
     return {"text": "\n".join(_line(t) for t in lines), "prompt": "\n".join([SOON_HEADER, *(_line(t) for t in lines)]),
             "tokens": used, "lines": lines, "items": kept, "limit": hard, "soft_limit": soft, "trimmed": trimmed}
 
 
 async def build(user_id: str, settings, store: bool = True) -> dict:
-    """The user's block now (see compose; its "lines" are the stored list). Past the soft limit the compaction starts by itself,
+    """The user's block now (see compose; its "lines" are the stored list). Past the limit the compaction starts by itself,
     once per state of the list (`store`: a real read that may start it)."""
     async with me._db() as conn:
         async with conn.transaction():
             lines, _ = await _sync(conn, user_id)
-    block = compose(lines, budget(settings), min(soft_budget(settings), budget(settings)))
+    block = compose(lines, budget(settings))
     if block["needs_compaction"] and store and user_id not in _compacting:
         sig = _signature(lines)
         if _auto_tried.get(user_id) != sig:
@@ -460,7 +450,10 @@ async def for_chat(user_id: str, settings) -> dict | None:
              "tokens": block["tokens"] + near["tokens"]}
     logger.info("Memory profile: user=%s tokens=%d facts=%s pinned=%d", user_id, block["tokens"],
                 ",".join(str(i) for i in block["fact_ids"]) or "-", sum(1 for i in block["lines"] if i["pinned"]))
-    return {"text": block["text"], "tokens": block["tokens"], "fact_ids": block["fact_ids"]}
+    # The parts are kept apart for the context breakdown: the same estimate of the same text the Profilim page shows.
+    return {"text": block["text"], "tokens": block["tokens"], "fact_ids": block["fact_ids"],
+            "profile_text": profile_prompt, "profile_tokens": profile_tokens,
+            "soon_text": near["prompt"], "soon_tokens": near["tokens"]}
 
 
 def with_system_prompt(system_prompt: str, block: dict | None) -> str:
@@ -507,7 +500,7 @@ async def _mutate(user_id: str, settings, change) -> dict:
 
 
 async def get(user_id: str, settings) -> dict:
-    """What the page shows: the block as it would be sent ({"text", "tokens", "limit", "soft_limit", "overflow", "left_out"}),
+    """What the page shows: the block as it would be sent ({"text", "tokens", "limit", "overflow", "left_out"}),
     the ONE list of lines ({"id", "text", "pinned", "fact_ids", "added_at", "edited", "in_prompt"}, pinned first), the
     Gündem block (`soon`) and the state of the compaction."""
     require(settings)
@@ -521,8 +514,8 @@ async def get(user_id: str, settings) -> dict:
             rows = await conn.fetch("select id, group_id from orion_mem_fact where user_id = $1 and id = any($2::bigint[]) "
                                     "and group_id is not null", user_id, ids)
         groups = {str(r["id"]): r["group_id"] for r in rows}
-    return {"group_ids": groups, "enabled": enabled(settings), "limit": budget(settings), "soft_limit": soft_budget(settings),
-            "text": block["text"], "tokens": block["tokens"], "over_soft": block["over_soft"],
+    return {"group_ids": groups, "enabled": enabled(settings), "limit": budget(settings),
+            "text": block["text"], "tokens": block["tokens"],
             "compacting": user_id in _compacting, "compact_error": _compact_errors.get(user_id), "soon": near,
             "overflow": block["overflow"], "left_out": block["left_out"], "lines": block["lines"]}
 

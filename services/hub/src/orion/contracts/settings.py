@@ -41,17 +41,12 @@ class AISettings(BaseModel):
     # "Hafıza değişikliklerini otomatik onayla": a card (remember / replace / relation change / delete) is applied at once, without a
     # press; it is still listed in "Son eklenenler" with undo, and a delete still goes to the trash.
     memory_auto_approve: bool = True
-    # The profile ("Profil", about the user) in (estimated) tokens: pinned lines always go in, the rest newest first. Past the
-    # soft limit nothing happens; past the hard limit the background model compacts the non-pinned part to `compact_to`.
-    memory_profile_soft_tokens: int = Field(default=600, ge=100, le=8000)
-    memory_profile_tokens: int = Field(default=800, ge=200, le=8000)  # The hard limit.
-    memory_profile_compact_tokens: int = Field(default=400, ge=50, le=4000)
-    # "Yakında / güncel": a second small block (automatic): events and yearly dates coming within `soon_days`, important
-    # events of the last `recent_days`, in at most `soon_tokens`.
-    # Gündem limits like the profile's: soft (past it the list is trimmed to compact_tokens, furthest dates first), hard (never past).
-    memory_soon_soft_tokens: int = Field(default=400, ge=50, le=4000)
-    memory_soon_tokens: int = Field(default=600, ge=0, le=4000)  # The hard limit.
-    memory_soon_compact_tokens: int = Field(default=300, ge=50, le=4000)
+    # The profile ("Profil", about the user) in (estimated) tokens: pinned lines always go in, the rest newest first. ONE limit: past
+    # it the background model compacts the non-pinned lines to about half by itself.
+    memory_profile_tokens: int = Field(default=900, ge=200, le=8000)
+    # "Yakında / güncel" (Gündem): events and yearly dates coming within `soon_days`, events of the last `recent_days`. ONE limit:
+    # past it the dates furthest from today are dropped.
+    memory_soon_tokens: int = Field(default=900, ge=0, le=8000)
     memory_soon_days: int = Field(default=14, ge=1, le=366)
     memory_recent_days: int = Field(default=7, ge=1, le=366)
     # Chat compaction: one background-model call turns the conversation into a summary (its new first message) and memory

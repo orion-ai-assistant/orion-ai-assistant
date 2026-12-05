@@ -26,13 +26,21 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(block["fact_ids"], [1])
         self.assertFalse(block["needs_compaction"])
 
-    def test_past_the_soft_limit_it_needs_compaction_and_past_the_hard_one_lines_are_left_out(self):
+    def test_past_the_one_limit_it_needs_compaction_and_lines_that_do_not_fit_are_left_out(self):
         lines = [self.line("a" * 400, ids=[1]), self.line("b" * 400, ids=[2]), self.line("Sabit.", pinned=True)]
-        block = mp.compose(lines, limit=250, soft=150)
+        block = mp.compose(lines, limit=250)
         self.assertTrue(block["needs_compaction"])
         self.assertTrue(block["lines"][0]["in_prompt"])  # the pinned one always
         self.assertEqual(block["left_out"], 1)
-        self.assertEqual(mp.compose(lines, limit=5000, soft=5000)["left_out"], 0)
+        self.assertLessEqual(block["tokens"], 250)
+        self.assertEqual(mp.compose(lines, limit=5000)["left_out"], 0)
+        self.assertFalse(mp.compose(lines, limit=5000)["needs_compaction"])
+
+    def test_the_shown_count_is_the_estimate_of_exactly_the_text_sent(self):
+        block = mp.compose([self.line("Kahve.", ids=[1]), self.line("日本語の行です。" * 5, ids=[2]), self.line("Kedim", pinned=True)])
+        from orion.kernel import memory
+        self.assertEqual(block["tokens"], memory.estimate_tokens(block["prompt"]))
+        self.assertEqual(mp.TOKEN_LIMIT, 900)
 
     def test_an_older_store_of_plain_strings_gets_ids(self):
         lines = mp._stored_lines({"sig": "x", "lines": ["Bir.", {"id": "z", "text": "İki."}]})

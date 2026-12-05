@@ -34,7 +34,7 @@ class Tool:
     def schema(self) -> dict:
         return {"type": "function", "function": {
             "name": self.id, "description": self.description,
-            "parameters": inline_refs(self.input_model.model_json_schema()),
+            "parameters": portable_schema(inline_refs(self.input_model.model_json_schema())),
         }}
 
 
@@ -65,3 +65,32 @@ class Category:
     description: str
     tools: tuple[Tool, ...]
     requires_browser: bool = False
+
+
+def portable_schema(node):
+    """A function-calling schema every provider takes (Gemini through the Router in particular): no `title`, no
+    `default: null`, and an optional value (`anyOf` with `null`, what pydantic writes for `X | None`) is just `X`.
+    An omitted argument is still accepted by the input model; only the model is no longer offered `null`."""
+    if isinstance(node, list):
+        return [portable_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    options = node.get("anyOf")
+    if isinstance(options, list) and any(isinstance(o, dict) and o.get("type") == "null" for o in options):
+        rest = [o for o in options if not (isinstance(o, dict) and o.get("type") == "null")]
+        node = {k: v for k, v in node.items() if k != "anyOf"}
+        if len(rest) == 1 and isinstance(rest[0], dict):
+            node = {**rest[0], **node}
+        elif rest:
+            node["anyOf"] = rest
+    out = {}
+    for key, value in node.items():
+        if key == "default" and value is None:
+            continue
+        if key == "properties" and isinstance(value, dict):  # Property NAMES (e.g. "title") are kept.
+            out[key] = {name: portable_schema(prop) for name, prop in value.items()}
+        elif key == "title" and isinstance(value, str):
+            continue
+        else:
+            out[key] = portable_schema(value)
+    return out

@@ -414,7 +414,13 @@ async def migrate_compact_setting() -> int:
             # Gündem hard limit: the old default 150 (stored when the settings were first seeded) would override the new
             # 400 soft / 600 hard defaults; a row still holding 150 is dropped so the default (re-seeded at startup) applies.
             old = await conn.execute("delete from orion_settings where key = 'memory_soon_tokens' and value = '150'")
-        return int(done.split()[-1]) + int(old.split()[-1])
+            # Profile and Gündem have ONE limit each now (default 900): the soft/compact settings are gone and a row still holding an old
+            # DEFAULT (800 / 600 / 400 / 150) is dropped so the new default applies.
+            limits = await conn.execute(
+                "delete from orion_settings where key in ('memory_profile_soft_tokens', 'memory_profile_compact_tokens', "
+                "'memory_soon_soft_tokens', 'memory_soon_compact_tokens') or (key = 'memory_profile_tokens' and "
+                "value in ('800', '600')) or (key = 'memory_soon_tokens' and value in ('600', '400', '150'))")
+        return int(done.split()[-1]) + int(old.split()[-1]) + int(limits.split()[-1])
     finally:
         await conn.close()
 

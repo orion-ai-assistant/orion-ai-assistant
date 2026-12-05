@@ -52,7 +52,7 @@ class BreakdownTest(unittest.TestCase):
     def test_parts_are_scaled_to_the_real_prompt_tokens_and_add_up(self):
         got = memory_compact.scale_breakdown({"system": 100, "profile": 50, "tools": 300, "messages": 500, "tool_results": 50}, 3800)
         self.assertEqual(sum(got.values()), 3800)
-        self.assertEqual(set(got), {"system", "profile", "tools", "messages", "tool_results"})
+        self.assertEqual(set(got), set(memory_compact.BREAKDOWN_KEYS))
         self.assertGreater(got["messages"], got["tools"])
         self.assertIsNone(memory_compact.scale_breakdown({}, 3800))  # Nothing estimated.
         self.assertIsNone(memory_compact.scale_breakdown({"system": 10}, 0))  # No real count.
@@ -77,6 +77,33 @@ class BreakdownTest(unittest.TestCase):
                          (77, memory.estimate_tokens("a" * 200), memory.estimate_tokens("b" * 100)))
         self.assertEqual(parts["tool_results"], memory.estimate_tokens("r" * 400))
         self.assertGreater(parts["messages"], memory.estimate_tokens("u" * 40) + memory.estimate_tokens("t" * 40) - 1)
+
+    def test_gundem_and_memory_results_are_their_own_parts(self):
+        messages = [{"role": "system", "content": "s"},
+                    {"role": "assistant", "content": None, "tool_calls": [
+                        {"id": "1", "function": {"name": "search_memory", "arguments": "{}"}},
+                        {"id": "2", "function": {"name": "get_current_time", "arguments": "{}"}}]},
+                    {"role": "tool", "tool_call_id": "1", "content": "m" * 300},
+                    {"role": "tool", "tool_call_id": "2", "content": "t" * 30}]
+        parts = memory_compact.request_parts(messages, "", "p" * 90, 0, "g" * 60)
+        self.assertEqual((parts["profile"], parts["soon"]), (memory.estimate_tokens("p" * 90), memory.estimate_tokens("g" * 60)))
+        self.assertEqual(parts["memory_results"], memory.estimate_tokens("m" * 300))
+        self.assertEqual(parts["tool_results"], memory.estimate_tokens("t" * 30))
+
+    def test_the_fixed_parts_stay_and_messages_take_the_remainder(self):
+        parts = {"system": 10, "profile": 50, "soon": 20, "tools": 100, "memory_results": 40, "tool_results": 5, "messages": 7}
+        for total in (400, 500):
+            got = memory_compact.scale_breakdown(parts, total)
+            self.assertEqual(sum(got.values()), total)
+            self.assertEqual({k: v for k, v in got.items() if k != "messages"}, {k: v for k, v in parts.items() if k != "messages"})
+
+    def test_the_estimate_is_script_aware(self):
+        self.assertEqual(memory.estimate_tokens("a" * 30), 10)
+        for text in ("日本語のテキストです" * 3, "中文文本内容测试" * 3, "한국어 텍스트입니다"):
+            self.assertGreaterEqual(memory.estimate_tokens(text), len(text.replace(" ", "")))
+        self.assertGreater(memory.estimate_tokens("ข้อความภาษาไทยทดสอบ"), len("ข้อความภาษาไทยทดสอบ") // 3)
+        self.assertGreater(memory.estimate_tokens("نص عربي للاختبار"), len("نص عربي للاختبار") // 3)
+        self.assertEqual(memory.estimate_tokens("日本" + "ab"), memory.estimate_tokens("日本") + memory.estimate_tokens("ab"))
 
     def test_a_stored_breakdown_comes_back_with_the_usage(self):
         raw = json.dumps({"role": "assistant", "usage": {"prompt_tokens": 10, "completion_tokens": 1, "breakdown": {"system": 10}}})

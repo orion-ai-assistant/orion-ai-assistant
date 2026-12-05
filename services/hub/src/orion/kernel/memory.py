@@ -9,6 +9,7 @@ drops that link. Rows of another embedding model (`vector_space`) are never comp
 as one card. A copy of a row made for another embedding model (memory_move) keeps the group and names its original
 in `copied_from`, so `coalesce(copied_from, id)` (CONTENT_KEY) is the same for a row and all its copies."""
 from __future__ import annotations
+import math
 
 import functools
 import logging
@@ -1850,12 +1851,49 @@ def fold(text: str) -> str:
 
 
 CHARS_PER_TOKEN = 3  # Turkish text costs about this many characters per token in common tokenizers (English ~4): a guess on the high side.
+# Tokens per character for scripts a tokenizer splits finer than Latin letters (ranges are code points, first match wins):
+# Han/kana/hangul about one token per character, Thai/Arabic/Hebrew/Indic scripts 2-2.5 characters per token.
+_SCRIPT_TOKENS = (
+    (0x2E80, 0x9FFF, 1.0), (0xAC00, 0xD7AF, 1.0), (0xF900, 0xFAFF, 1.0), (0xFF00, 0xFFEF, 1.0), (0x20000, 0x2FFFF, 1.0),
+    (0x0E00, 0x0E7F, 0.5),   # Thai (and its unspaced words)
+    (0x0600, 0x06FF, 0.4), (0x0750, 0x077F, 0.4), (0xFB50, 0xFDFF, 0.4), (0xFE70, 0xFEFF, 0.4), (0x0590, 0x05FF, 0.4),  # Arabic, Hebrew
+    (0x0900, 0x0DFF, 0.5),   # Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Malayalam
+    (0x1000, 0x109F, 0.5), (0x1780, 0x17FF, 0.5), (0x0E80, 0x0EFF, 0.5),  # Myanmar, Khmer, Lao
+)
+_LATIN_TOKENS = 1 / CHARS_PER_TOKEN
+
+
+def token_load(text: str) -> float:
+    """The estimate before rounding: additive over concatenation (load(a + b) == load(a) + load(b)), so a block's size can
+    be worked out line by line and still equal estimate_tokens of the whole text."""
+    text = text or ""
+    if text.isascii():
+        return len(text) * _LATIN_TOKENS
+    total = 0.0
+    for char in text:
+        code = ord(char)
+        if code < 0x0590:  # Latin, Greek, Cyrillic...: the common case.
+            total += _LATIN_TOKENS
+            continue
+        for low, high, weight in _SCRIPT_TOKENS:
+            if low <= code <= high:
+                total += weight
+                break
+        else:
+            total += _LATIN_TOKENS
+    return total
+
+
+def tokens_of_load(load: float) -> int:
+    return math.ceil(load - 1e-9)
 
 
 def estimate_tokens(text: str) -> int:
-    """About how many model tokens `text` costs (a budget guard for the profile block and search_memory's `budget`; the
-    real count is the model's tokenizer's, which the Hub does not carry). Rounded up, so a budget is never overrun."""
-    return -(-len(text or "") // CHARS_PER_TOKEN)
+    """About how many model tokens `text` costs (a budget guard for the profile block, the context breakdown and the
+    compaction thresholds; the real count is the model's tokenizer's, which the Hub does not carry). THE one estimate:
+    script-aware (Japanese, Chinese, Korean about a token per character; Thai, Arabic, Indic scripts about two), other
+    text CHARS_PER_TOKEN characters per token. Rounded up, so a budget is never overrun."""
+    return tokens_of_load(token_load(text))
 
 
 def match_text(text: str, title: str | None = None, caption: str | None = None, source_kind: str | None = None) -> str:

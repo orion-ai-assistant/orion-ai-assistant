@@ -3,7 +3,7 @@ import logging
 from datetime import datetime
 from typing import ClassVar, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, model_validator
 
 from .._base import ToolContext, ToolInput
 
@@ -30,9 +30,11 @@ class MemoryQuery(ToolInput):
 
 class MemoryWhen(ToolInput):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
-    from_: str = Field(default="", max_length=10, alias="from",
+    # Named `start`/`end` in the schema: Gemini mis-parses calls whose arguments are named like Python keywords
+    # (`from`, `in`) and ends the turn without a call. The old names are still accepted.
+    from_: str = Field(default="", max_length=10, validation_alias=AliasChoices("start", "from"),
                        description="Start: YYYY-MM-DD, YYYY-MM (its first day) or YYYY (its first day). Empty: no start.")
-    to: str = Field(default="", max_length=10,
+    to: str = Field(default="", max_length=10, validation_alias=AliasChoices("end", "to"),
                     description="End: YYYY-MM-DD, YYYY-MM (its last day) or YYYY (its last day). Empty: no end. For one "
                                 "month or year give the same value in both.")
 
@@ -55,7 +57,7 @@ class MemorySearchInput(ToolInput):
                        description="Embedding model filter: 'all' (default: memories of other models are still found "
                                    "by their words), 'active' (only memories the active model can search by meaning).")
     in_: list[str] = Field(
-        default_factory=list, max_length=10, alias="in",
+        default_factory=list, max_length=10, validation_alias=AliasChoices("collections", "in"),
         description="Only these collections: 'me' (who the user is), 'experiences' (dated events), 'documents' (files). "
                     "'me' is the user and the people close to them and the events they took part in. A personal question: "
                     "me, experiences. 'chats' adds a keyword and date search of the past talk with the user (see "
@@ -66,7 +68,7 @@ class MemorySearchInput(ToolInput):
         description="The one date filter. Only memories within this range: events (their day or period overlaps it), facts that "
                     "were true then (a replaced version that was true then is listed under 'past_facts'), notes and files saved "
                     "then, and the photos / videos linked to such events. Use it for 'what did I do in March 2026?' or 'where did "
-                    "I live in 2022?' (from and to the same year) with a short query or none. Ignored while the user's memory "
+                    "I live in 2022?' (start and end the same year) with a short query or none. Ignored while the user's memory "
                     "has no collections.")
     sensitive: bool = Field(
         default=False,

@@ -68,11 +68,11 @@ def usage_of(content_json) -> dict | None:
     return got
 
 
-BREAKDOWN_KEYS = ("system", "profile", "tools", "messages", "tool_results")
+BREAKDOWN_KEYS = ("system", "profile", "soon", "tools", "messages", "memory_results", "tool_results")
 
 
 def scale_breakdown(parts: dict, total: int) -> dict | None:
-    """`parts` ({system, profile, tools, messages, tool_results}: estimated tokens of what a request carried) scaled so that they
+    """`parts` ({system, profile, soon, tools, messages, memory_results, tool_results}: estimated tokens of what a request carried) scaled so that they
     add up to `total` (the Router's real prompt_tokens). None when there is nothing to scale (no estimate or no total)."""
     parts = {k: max(0, int(parts.get(k) or 0)) for k in BREAKDOWN_KEYS}
     have = sum(parts.values())
@@ -99,17 +99,23 @@ def _message_tokens(message: dict) -> int:
     return n
 
 
-def request_parts(messages: list[dict], system_text: str, profile_text: str, tools_tokens: int) -> dict:
+def request_parts(messages: list[dict], system_text: str, profile_text: str, tools_tokens: int, soon_text: str = "") -> dict:
     """Estimated tokens of each part of the LAST request of a turn: `messages` is the whole message list it carried (system first,
-    the chat history, this turn's tool rounds), `system_text` the user's own system prompt, `profile_text` the profile + "soon"
-    blocks (both inside the system message), `tools_tokens` the tool schemas. Estimates only (memory.estimate_tokens)."""
+    the chat history, this turn's tool rounds), `system_text` the user's own system prompt, `profile_text` the profile block and
+    `soon_text` the Gündem block (both inside the system message, each the exact text sent), `tools_tokens` the tool schemas. Memory
+    tool results (search_memory ...) are counted apart from the other tool results. Estimates only (memory.estimate_tokens: the
+    one estimator, also behind the Profilim page's count)."""
+    from orion.contracts.tools import MEMORY_TOOLS
+    memory_calls = {c.get("id") for m in messages for c in (m.get("tool_calls") or [])
+                    if isinstance(c, dict) and (c.get("function") or {}).get("name") in MEMORY_TOOLS}
     parts = {"system": memory.estimate_tokens(system_text or ""), "profile": memory.estimate_tokens(profile_text or ""),
-             "tools": int(tools_tokens or 0), "messages": 0, "tool_results": 0}
+             "soon": memory.estimate_tokens(soon_text or ""), "tools": int(tools_tokens or 0), "messages": 0,
+             "memory_results": 0, "tool_results": 0}
     for m in messages:
         if m.get("role") == "system":
-            continue  # Counted by `system` and `profile`.
+            continue  # Counted by `system`, `profile` and `soon`.
         if m.get("role") == "tool":
-            parts["tool_results"] += _message_tokens(m)
+            parts["memory_results" if m.get("tool_call_id") in memory_calls else "tool_results"] += _message_tokens(m)
         else:
             parts["messages"] += _message_tokens(m)
     return parts
@@ -131,7 +137,7 @@ async def state(user_id: str, chat_id: str) -> dict:
     first compaction), "compacted_turn_id" (turn of the last covered message: the summary starts after it), "last_usage"
     (the last assistant answer's usage, None when it has none), "used_tokens" (the chat's size now: the last answer's
     prompt + completion tokens, or an estimate after a compaction: see used_of), "used_estimated", "breakdown" ({system, profile,
-    tools, messages, tool_results}: estimated shares scaled to the real prompt tokens of the last answer, None when unknown)}."""
+    soon, tools, messages, memory_results, tool_results}: estimated shares scaled to the real prompt tokens of the last answer, None when unknown)}."""
     conn = await mx._connect()
     try:
         row = await conn.fetchrow("select summary, compacted_upto, compacted_at from orion_mem_chat_state where user_id = $1 "
