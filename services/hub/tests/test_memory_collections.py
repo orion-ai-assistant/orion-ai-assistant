@@ -181,20 +181,24 @@ class CollectionTests(PostgresMemoryCase):
         self.assertEqual(await sql("select count(*) from orion_mem_collection where user_id = 'bob'"), 3)
         self.assertEqual(await sql("select count(*) from orion_mem_collection_item where user_id = 'bob'"), 1)
 
-    async def test_the_tool_takes_in(self):
+    async def test_the_tool_takes_collections_not_in(self):
         await self.memories()
         with patch('orion.kernel.config.get_runtime_settings', AsyncMock(return_value=self.v2)):
             context = ToolContext('alice', 'chat', 't', None)
-            args = memory_tools.MemorySearchInput.model_validate({'in': ['documents'], 'queries': [{'text': 'parça'}]})
+            args = memory_tools.MemorySearchInput.model_validate({'collections': ['documents'], 'queries': [{'text': 'parça'}]})
             found = await memory_tools.search_memory(args, context)
             self.assertEqual({r['label'].split(':')[0] for r in found['results']}, {'tez.md'})
             wrong = await memory_tools.search_memory(
-                memory_tools.MemorySearchInput.model_validate({'in': ['nowhere']}), context)
+                memory_tools.MemorySearchInput.model_validate({'collections': ['nowhere']}), context)
             self.assertIn('Unknown collection', wrong['error'])
         schema = memory_tools.MemorySearchInput.model_json_schema()
         self.assertIn('collections', schema['properties'])  # Not `in`: a Python keyword Gemini mis-parses.
         self.assertNotIn('in', schema['properties'])
         self.assertNotIn('in_', schema['properties'])
+        self.assertEqual(set(schema['$defs']['MemoryWhen']['properties']), {'start', 'end'})
+        for old in ({'in': ['me']}, {'when': {'from': '2026-01', 'to': '2026-02'}}):  # The old names are refused, not mapped.
+            with self.assertRaises(ValueError):
+                memory_tools.MemorySearchInput.model_validate(old)
 
 
 class BackupTests(PostgresMemoryCase):

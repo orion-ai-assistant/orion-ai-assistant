@@ -293,9 +293,7 @@ class MemoryGroupTests(PostgresMemoryCase):
 
     def test_new_memory_tools_come_on_with_their_group_but_an_unchecked_one_stays_off(self):
         tools = get_registry()
-        # Saved under the tools' old Turkish ids: the choices carry over to the new ids.
-        saved = ToolSelection(categories={'memory': True}, functions={'hafizada_ara': True, 'hafizadan_sil': False})
-        self.assertEqual(saved.functions, {'search_memory': True, 'delete_memory': False})
+        saved = ToolSelection(categories={'memory': True}, functions={'search_memory': True, 'delete_memory': False})
         enabled = tools.enabled(saved)
         self.assertIn('open_memory_files', enabled)
         self.assertIn('memory_context', enabled)

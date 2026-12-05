@@ -261,13 +261,12 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Exception):
             RememberInput.model_validate_json(json.dumps({'text': 'x', 'type': 'fact'}))  # No structured fields: the writer files it.
 
-    async def test_a_saved_add_memory_choice_and_a_queued_job_become_remember(self):
-        from orion.contracts.tools import MEMORY_TOOLS, ToolSelection
-        saved = ToolSelection(categories={'memory': True}, functions={'add_memory': False, 'search_memory': True})
-        self.assertEqual(saved.functions, {'remember': False, 'search_memory': True})
-        self.assertNotIn('add_memory', saved.functions)
-        queued = ToolConversation(SimpleNamespace(user_id='u', chat_id='c', turn_id='t'), ['add_memory', 'get_current_time'], assistant=True)
-        self.assertEqual(queued.enabled, {'remember', 'get_current_time'})
+    async def test_the_old_memory_tool_names_are_not_mapped_any_more(self):
+        from orion.contracts import tools as contract
+        from orion.contracts.tools import ToolSelection
+        for gone in ('RENAMED_TOOLS', 'SPLIT_TOOLS', 'expand_split_tools'):
+            self.assertFalse(hasattr(contract, gone))
+        self.assertEqual(ToolSelection(functions={'add_memory': True}).functions, {'add_memory': True})  # Kept as written.
 
     async def test_a_normal_chat_never_gets_a_memory_tool(self):
         from orion.contracts.tools import MEMORY_TOOLS

@@ -14,6 +14,7 @@ class GlobalSettingsSeedTests(unittest.IsolatedAsyncioTestCase):
         redis = object()
         with (
             patch.object(config, "migrate_compact_setting", new_callable=AsyncMock, return_value=0),
+            patch.object(config, "migrate_memory_tool_ids", new_callable=AsyncMock, return_value=0),
             patch.object(config, "fetch_setting_overrides", new_callable=AsyncMock, return_value=existing),
             patch.object(config, "insert_missing_setting_overrides", new_callable=AsyncMock) as insert_missing,
             patch.object(config, "upsert_setting_overrides", new_callable=AsyncMock) as upsert,
@@ -35,6 +36,7 @@ class GlobalSettingsSeedTests(unittest.IsolatedAsyncioTestCase):
         redis = object()
         with (
             patch.object(config, "migrate_compact_setting", new_callable=AsyncMock, return_value=0),
+            patch.object(config, "migrate_memory_tool_ids", new_callable=AsyncMock, return_value=0),
             patch.object(config, "fetch_setting_overrides", new_callable=AsyncMock, return_value=existing),
             patch.object(config, "insert_missing_setting_overrides", new_callable=AsyncMock) as insert_missing,
             patch.object(config, "upsert_setting_overrides", new_callable=AsyncMock) as upsert,
@@ -51,6 +53,7 @@ class GlobalSettingsSeedTests(unittest.IsolatedAsyncioTestCase):
         redis = object()
         with (
             patch.object(config, "migrate_compact_setting", new_callable=AsyncMock, return_value=1) as migrate,
+            patch.object(config, "migrate_memory_tool_ids", new_callable=AsyncMock, return_value=0),
             patch.object(config, "fetch_setting_overrides", new_callable=AsyncMock, return_value=existing),
             patch.object(config, "insert_missing_setting_overrides", new_callable=AsyncMock),
             patch.object(config, "upsert_setting_overrides", new_callable=AsyncMock),

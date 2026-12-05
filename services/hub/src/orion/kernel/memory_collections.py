@@ -20,7 +20,7 @@ from orion.kernel import memory
 logger = logging.getLogger(__name__)
 
 BUILTIN = (("ben", "Ben"), ("yasadiklarim", "Yaşadıklarım"), ("belgeler", "Belgeler"))
-IN_NAMES = {"me": "ben", "experiences": "yasadiklarim", "documents": "belgeler"}  # search_memory `in`
+IN_NAMES = {"me": "ben", "experiences": "yasadiklarim", "documents": "belgeler"}  # search_memory `collections`
 USER_LOCK = 51730203  # With the user's hash: one sorting of one user's memory at a time, across Hub processes.
 
 

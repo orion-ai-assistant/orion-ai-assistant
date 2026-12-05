@@ -127,11 +127,11 @@ class RankingConsistencyTests(V2Case):
                                                   limit=20, collections=collections, about=about, when=when)
         tool_args = {'queries': queries, 'mode': mode, 'page_size': 20}
         if collections:
-            tool_args['in'] = collections
+            tool_args['collections'] = collections
         if about is not None:
             tool_args['about'] = 'Ayşe'
         if when is not None:
-            tool_args['when'] = {'from': '2026-06', 'to': '2026-06'}
+            tool_args['when'] = {'start': '2026-06', 'end': '2026-06'}
         tool = await memory_tools.search_memory(memory_tools.MemorySearchInput.model_validate(tool_args), self.context())
         return page, tool
 
@@ -238,7 +238,7 @@ class SearchOptionTests(V2Case):
 
     @staticmethod
     def span(first, last=None):
-        return {'from': first, 'to': last if last is not None else first}
+        return {'start': first, 'end': last if last is not None else first}
 
     async def test_when_shows_the_facts_as_they_stood_in_that_range(self):
         first, head = await self.lives()

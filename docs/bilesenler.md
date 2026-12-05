@@ -878,10 +878,12 @@ Sonuçlar:
 
 ### Hafıza araçları İngilizce (2026-11-15)
 
-Araç id'leri, açıklamaları ve alanları İngilizce: `search_memory`, `add_memory`, `delete_memory`, `open_memory_files`,
-`memory_context` (eski `hafizada_ara`... adları yukarıdaki notlarda geçer). Kayıtlı araç seçimleri eski id'leri taşır:
-`contracts.tools.RENAMED_TOOLS` onları yeni id'lere çevirir (açık/kapalı tercihi korunur). Eski sohbetlerin geçmişindeki
-eski adlı araç çağrıları olduğu gibi gönderilir; yeniden çağrılabilir takma ad yok.
+Araç id'leri, açıklamaları ve alanları İngilizce: `search_memory`, `remember`, `delete_memory`, `open_memory_files`,
+`memory_context`. Eski adlar (`hafizada_ara`..., `add_memory`) koddan kalktı; kayıtlı araç seçimleri (sohbetlerde ve
+ayarlarda) açılışta bir kez `registry.migrate_memory_tool_ids` ile veritabanında yeni id'lere çevrilir. `search_memory`
+yalnız `collections`, `when.start` ve `when.end` adlarını alır (`in`, `from`, `to` reddedilir: Gemini Python anahtar
+sözcüğü adlı argümanları yanlış ayrıştırıp çağrısız durur). Eski sohbetlerin geçmişindeki eski adlı araç çağrıları
+olduğu gibi gönderilir; yeniden çağrılabilir takma ad yok.
 
 - `search_memory` sayfanın aramasıdır (`memory_groups.search_queries` → `list_groups`): `queries` = metin ya da bir hafıza
   parçasının `id`'si (o satırın vektörü, dosya bırakmak gibi; kendi hafızası listelenmez), `like` true/false;
