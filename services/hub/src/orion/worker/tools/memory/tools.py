@@ -3,7 +3,7 @@ import logging
 from datetime import datetime
 from typing import ClassVar, Literal
 
-from pydantic import AliasChoices, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 from .._base import ToolContext, ToolInput
 
@@ -29,18 +29,16 @@ class MemoryQuery(ToolInput):
 
 
 class MemoryWhen(ToolInput):
-    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
-    # Named `start`/`end` in the schema: Gemini mis-parses calls whose arguments are named like Python keywords
-    # (`from`, `in`) and ends the turn without a call. The old names are still accepted.
-    from_: str = Field(default="", max_length=10, validation_alias=AliasChoices("start", "from"),
+    # Named `start`/`end` (and `collections` below), never like Python keywords (`from`, `in`): Gemini mis-parses calls whose
+    # arguments are named like that.
+    start: str = Field(default="", max_length=10,
                        description="Start: YYYY-MM-DD, YYYY-MM (its first day) or YYYY (its first day). Empty: no start.")
-    to: str = Field(default="", max_length=10, validation_alias=AliasChoices("end", "to"),
-                    description="End: YYYY-MM-DD, YYYY-MM (its last day) or YYYY (its last day). Empty: no end. For one "
-                                "month or year give the same value in both.")
+    end: str = Field(default="", max_length=10,
+                     description="End: YYYY-MM-DD, YYYY-MM (its last day) or YYYY (its last day). Empty: no end. For one "
+                                 "month or year give the same value in both.")
 
 
 class MemorySearchInput(ToolInput):
-    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     queries: list[MemoryQuery] = Field(
         default_factory=list, max_length=8,
         description="What to search for: each query is a text or a memory id, liked or unliked. Example, 'like the "
@@ -56,8 +54,8 @@ class MemorySearchInput(ToolInput):
     model: str = Field(default="all", max_length=100,
                        description="Embedding model filter: 'all' (default: memories of other models are still found "
                                    "by their words), 'active' (only memories the active model can search by meaning).")
-    in_: list[str] = Field(
-        default_factory=list, max_length=10, validation_alias=AliasChoices("collections", "in"),
+    collections: list[str] = Field(
+        default_factory=list, max_length=10,
         description="Only these collections: 'me' (who the user is), 'experiences' (dated events), 'documents' (files). "
                     "'me' is the user and the people close to them and the events they took part in. A personal question: "
                     "me, experiences. 'chats' adds a keyword and date search of the past talk with the user (see "
@@ -230,7 +228,7 @@ async def search_memory(args: MemorySearchInput, context: ToolContext) -> dict:
     extra = {}
     if args.when is not None:
         try:
-            span = memory_events.parse_range(args.when.from_, args.when.to)
+            span = memory_events.parse_range(args.when.start, args.when.end)
         except ValueError as exc:
             return {"error": str(exc)}
         if span:
@@ -265,11 +263,11 @@ async def search_memory(args: MemorySearchInput, context: ToolContext) -> dict:
             mode="each" if args.mode == "separate" else "together", kind=args.kind,
             vector_space=args.model.strip() or "all", limit=size,
             offset=0 if args.budget else (args.page - 1) * size,
-            **({"collections": wanted} if (wanted := [c for c in args.in_ if c.strip() and c.strip().lower() != "chats"]) else {}))
+            **({"collections": wanted} if (wanted := [c for c in args.collections if c.strip() and c.strip().lower() != "chats"]) else {}))
     except (memory.MemoryUnavailable, ValueError) as exc:  # QueryError and an unknown collection are ValueErrors.
         return {"error": str(exc)}
     chat_messages = None
-    if any(c.strip().lower() == "chats" for c in args.in_):  # Past talk: keywords and dates, no embedding of messages.
+    if any(c.strip().lower() == "chats" for c in args.collections):  # Past talk: keywords and dates, no embedding of messages.
         from orion.kernel import memory_compact
         terms = [w for q in queries if q["like"] and q["id"] is None for w in (q["keyword"] or q["text"]).split()]
         chat_messages = await memory_compact.search_messages(context.user_id, terms, extra.get("when"))

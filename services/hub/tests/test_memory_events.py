@@ -189,14 +189,14 @@ class EventTests(PostgresMemoryCase):
         self.assertEqual([(link['to_type'], link['role']) for link in links], [('entity', 'katılan'), ('entity', 'katılan'),
                                                                                ('entity', 'yer')])
         self.assertEqual(await sql("select kind from orion_mem_entity where name = 'Kadıköy'"), 'place')
-        found = await self.find(**{'in': ['experiences']})
+        found = await self.find(**{'collections': ['experiences']})
         self.assertEqual(len(found['results']), 1)
         self.assertEqual(found['results'][0]['event'], {
             'id': done, 'date': '2026-11-17', 'end': None, 'precision': 'day', 'title': 'Annemin doğum günü',
             'body': 'Annemin doğum günüydü, pasta yedik.', 'said_as': None,
             'with': ['Ayşe', 'Ben'], 'place': 'Kadıköy', 'photos': 0})
         self.assertEqual(len((await self.find())['results']), 1)  # The default search is the whole memory.
-        self.assertEqual(len((await self.find(**{'in': ['me']}))['results']), 1)  # Ben: the events the user took part in.
+        self.assertEqual(len((await self.find(**{'collections': ['me']}))['results']), 1)  # Ben: the events the user took part in.
 
     async def test_dates_come_from_the_writer_and_said_as_is_kept_beside_them(self):
         today = await self.add('Parkta yürüdüm.', title='Parkta yürüyüş', date='2026-11-18', said_as='bugün')
@@ -237,7 +237,7 @@ class EventTests(PostgresMemoryCase):
         finally:
             await conn.close()
         self.assertEqual(names, ['Ben', 'Yaşadıklarım', 'Belgeler'])
-        self.assertIn('error', await self.find('', **{'in': ['Eski hafıza']}))
+        self.assertIn('error', await self.find('', **{'collections': ['Eski hafıza']}))
 
     async def test_schema_nine_drops_albums_projects_and_the_ben_memberships_but_no_memory(self):
         note = await self.note('kedi')
@@ -257,7 +257,7 @@ class EventTests(PostgresMemoryCase):
         self.assertEqual(await sql("select count(*) from orion_mem_collection_item where collection_id <> 'yasadiklarim' "
                                    "and collection_id <> 'belgeler'"), 0)
         self.assertEqual(await sql('select count(*) from orion_memory'), 2)  # Never a memory.
-        self.assertEqual(len((await self.find('', **{'in': ['me']}))['results']), 1)
+        self.assertEqual(len((await self.find('', **{'collections': ['me']}))['results']), 1)
 
     async def test_the_users_time_words_are_metadata_only_never_in_the_text(self):
         done = await self.add('Dün Mehmet ile parkta kahve içtik, dün güzeldi.', title='Dün Mehmet ile kahve', date='2026-11-17',
@@ -491,7 +491,7 @@ class EventTests(PostgresMemoryCase):
         self.assertIn('error', refused)
         self.assertEqual(await sql("select count(*) from orion_mem_link where user_id = 'bob'"), 0)
         # His searches: only his event, and `when` reaches only his own dated memories.
-        found = await self.find(user='bob', when={'from': '2026-11', 'to': '2026-11'})
+        found = await self.find(user='bob', when={'start': '2026-11', 'end': '2026-11'})
         self.assertEqual([r['event']['title'] for r in found['results']], ['Bobun günü'])
         # Purging one user's event leaves the other's rows, links and sources.
         removed = await ev.remove_event('bob', self.v2, bobs['added']['event_id'])

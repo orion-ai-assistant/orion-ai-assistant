@@ -35,14 +35,15 @@ class PortableSchemaTests(unittest.TestCase):
                 for option in node.get("anyOf") or []:
                     self.assertNotEqual(option.get("type"), "null", (name, path))
 
-    def test_the_old_argument_names_are_still_accepted(self):
-        old = memory_tools.MemorySearchInput.model_validate({"in": ["me"], "when": {"from": "2022", "to": "2022"}})
+    def test_only_the_new_argument_names_are_accepted(self):
         new = memory_tools.MemorySearchInput.model_validate(
             {"collections": ["me"], "when": {"start": "2022", "end": "2022"}})
-        self.assertEqual(old, new)
-        self.assertEqual(new.in_, ["me"])
-        self.assertEqual((new.when.from_, new.when.to), ("2022", "2022"))
+        self.assertEqual(new.collections, ["me"])
+        self.assertEqual((new.when.start, new.when.end), ("2022", "2022"))
         self.assertIsNone(memory_tools.MemorySearchInput().when)
+        for old in ({"in": ["me"]}, {"when": {"from": "2022", "to": "2022"}}):
+            with self.assertRaises(ValueError):
+                memory_tools.MemorySearchInput.model_validate(old)
 
 
 class EmptyAnswerTests(unittest.IsolatedAsyncioTestCase):

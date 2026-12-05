@@ -18,7 +18,7 @@ collection `yasadiklarim`). Its STORED text (what the page and the results show)
 <text>."); what is EMBEDDED is "<title>. <text>. Yer: ... Katılanlar: ..." (names only, never a relation label, each once; no date and
 never the user's own time words: "dün" goes stale; the date is the event's own field, `said_as` is metadata only; the user, "Ben",
 is not listed among the participants): the page, map,
-counters, trash, model move and `search_memory` (`in: ["experiences"]`) need no new path. An event is live while that memory
+counters, trash, model move and `search_memory` (`collections: ["experiences"]`) need no new path. An event is live while that memory
 has a live row (the page's own delete, or the trash, removes it; restoring brings it back; deleting for good removes the
 event rows: after_purge). The date filter (`when`) is one SQL condition (when_sql) on the memory's group.
 
@@ -170,7 +170,7 @@ def parse_range(start: str | None, end: str | None) -> tuple[date | None, date |
     if last:
         b = date(last[0], last[1] or 12, last[2] or (_last_day(last[0], last[1] or 12).day))
     if a and b and b < a:
-        raise ValueError("when.to is before when.from.")
+        raise ValueError("when.end is before when.start.")
     return a, b
 
 

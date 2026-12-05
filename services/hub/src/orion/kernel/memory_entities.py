@@ -14,7 +14,7 @@ it", memory_collections.add_source); `add_fact` refuses without one.
 
 How a fact is searched. A current non-sensitive fact is a memory like any other: one `orion_memory` row (`kind 'text'`,
 `source_kind 'fact'`, its own group, in the Ben collection), embedded as "<entity label>: <statement>" with the entity's name
-as its title, so the page, the map, the counters, the trash, the model move and `search_memory` (`in: ["me"]`) all work on
+as its title, so the page, the map, the counters, the trash, the model move and `search_memory` (`collections: ["me"]`) all work on
 it with no new code path. `orion_mem_fact.group_id` points at that memory; a fact is live while that memory has a live row
 (a removal through the page's own delete, or the trash, therefore removes the fact; restoring brings it back; deleting it
 for good removes the fact rows too: after_purge).

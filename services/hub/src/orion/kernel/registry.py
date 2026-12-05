@@ -411,16 +411,39 @@ async def migrate_compact_setting() -> int:
                 "least(95, greatest(10, value::int))::text from orion_settings where key = 'chat_compact_percent' "
                 "and value ~ '^[0-9]{1,4}$' and value <> '70' on conflict (user_id, key) do nothing")
             done = await conn.execute("delete from orion_settings where key = 'chat_compact_percent'")
-            # Gündem hard limit: the old default 150 (stored when the settings were first seeded) would override the new
-            # 400 soft / 600 hard defaults; a row still holding 150 is dropped so the default (re-seeded at startup) applies.
-            old = await conn.execute("delete from orion_settings where key = 'memory_soon_tokens' and value = '150'")
-            # Profile and Gündem have ONE limit each now (default 900): the soft/compact settings are gone and a row still holding an old
-            # DEFAULT (800 / 600 / 400 / 150) is dropped so the new default applies.
-            limits = await conn.execute(
-                "delete from orion_settings where key in ('memory_profile_soft_tokens', 'memory_profile_compact_tokens', "
-                "'memory_soon_soft_tokens', 'memory_soon_compact_tokens') or (key = 'memory_profile_tokens' and "
-                "value in ('800', '600')) or (key = 'memory_soon_tokens' and value in ('600', '400', '150'))")
-        return int(done.split()[-1]) + int(old.split()[-1]) + int(limits.split()[-1])
+        return int(done.split()[-1])
+    finally:
+        await conn.close()
+
+
+# The memory tools' ids before the redesign: the Turkish ones, and `add_memory` (the chat model now only hands the user's words
+# over with `remember`; the background writer files them). Tool choices saved in a chat or in the settings still carry them.
+OLD_MEMORY_TOOL_IDS = (("hafizada_ara", "search_memory"), ("hafizaya_ekle", "remember"), ("hafizadan_sil", "delete_memory"),
+                       ("hafizadaki_medyayi_ac", "open_memory_files"), ("hafiza_baglami", "memory_context"),
+                       ("add_memory", "remember"))
+
+
+async def migrate_memory_tool_ids() -> int:
+    """Saved tool choices (a chat's `orion_chats.tool_selection`, the settings' `tool_selection`) renamed to the current memory
+    tool ids, the on/off choice kept; a choice already saved under the new id wins. Returns the rows changed."""
+    conn = await _connect()
+    if conn is None:
+        return 0
+    changed = 0
+    try:
+        await _ensure_tables(conn)
+        rename = ("jsonb_set({col}, '{{functions}}', jsonb_build_object($2::text, ({col}->'functions')->$1::text) "
+                  "|| (({col}->'functions') - $1::text))")
+        async with conn.transaction():
+            for old, new in OLD_MEMORY_TOOL_IDS:
+                chats = await conn.execute(
+                    f"update orion_chats set tool_selection = {rename.format(col='tool_selection')} "
+                    "where tool_selection is not null and jsonb_exists(tool_selection->'functions', $1)", old, new)
+                settings = await conn.execute(
+                    f"update orion_settings set value = ({rename.format(col='value::jsonb')})::text "
+                    "where key = 'tool_selection' and value like '{%' and jsonb_exists((value::jsonb)->'functions', $1)", old, new)
+                changed += int(chats.split()[-1]) + int(settings.split()[-1])
+        return changed
     finally:
         await conn.close()
 

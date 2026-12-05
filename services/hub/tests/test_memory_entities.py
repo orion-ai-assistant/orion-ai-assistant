@@ -83,14 +83,14 @@ class EntityTests(PostgresMemoryCase):
         self.assertEqual(vector[0]['text'], 'Annemin doğum günü 17 Kasım.')
         member = await sql("select count(*) from orion_mem_collection_item where group_id = $1", row[0]['group_id'])
         self.assertEqual(member, 0)  # Ben is defined by who a fact is about, not stored as a membership.
-        inside = await self.find(**{'in': ['me']})
+        inside = await self.find(**{'collections': ['me']})
         self.assertEqual(inside['results'], [])  # Ben = facts about the user only: a close person's fact is not in it.
         about = await self.find(about='Ayşe')  # It is reached through "Kimin hakkında".
         self.assertEqual(about['results'][0]['fact'], {'id': fact_id, 'about': 'Ayşe (anne)', 'category': 'tarih',
                                                         'since': None})
         everything = await self.find()
         self.assertEqual(len(everything['results']), 1)  # The default search is the whole memory, facts included.
-        elsewhere = await self.find(**{'in': ['experiences']})
+        elsewhere = await self.find(**{'collections': ['experiences']})
         self.assertEqual(elsewhere['results'], [])
 
     async def test_editing_a_fact_corrects_in_place_or_keeps_the_old_one_as_history(self):
@@ -181,7 +181,7 @@ class EntityTests(PostgresMemoryCase):
         self.assertIsNotNone(row[0]['expired_at'])
         self.assertEqual(row[0]['superseded_by'], versions[1]['id'])
         self.assertEqual(await sql('select count(*) from orion_memory where group_id = $1', row[0]['group_id']), 0)
-        found = await self.find('yaşıyor', **{'in': ['me']})  # Only the current version is searched.
+        found = await self.find('yaşıyor', **{'collections': ['me']})  # Only the current version is searched.
         self.assertEqual(len(found['results']), 1)
         self.assertEqual(found['results'][0]['fact']['id'], versions[1]['id'])
         card = await me.entity_card('alice', self.v2, (await me.list_entities('alice', self.v2))[0]['id'])
@@ -229,7 +229,7 @@ class EntityTests(PostgresMemoryCase):
         await self.mother()
         self.embedded.clear()
         for sorgu in ('şeker hastalığı metformin', 'doğum günü'):
-            for kw in ({}, {'in': ['me']}):
+            for kw in ({}, {'collections': ['me']}):
                 found = await self.find(sorgu, **kw)
                 self.assertNotIn('Şeker', json.dumps(found, ensure_ascii=False))  # Not in any search.
                 self.assertNotIn('locked_facts', found)
@@ -443,7 +443,7 @@ class EntityTests(PostgresMemoryCase):
         old = await self.add("Ankara'da yaşıyor.", about='me', category='place')
         asked = await self.add("İstanbul'da yaşıyor.", about='me', category='place', replaces=old['added']['fact_id'])
         await me.decide('alice', self.v2, accept=[asked['proposal_id']])
-        found = await self.find('yaşıyor', **{'in': ['me']})
+        found = await self.find('yaşıyor', **{'collections': ['me']})
         fact = found['results'][0]['fact']
         self.assertEqual(fact['history']['versions'], 2)
         self.assertNotIn('previously', fact['history'])
